@@ -1,39 +1,27 @@
 import React, { useState } from 'react';
 
+import { useSearch } from '../hooks/useSearch';
+
+async function searchCities(query, signal) {
+  const response = await fetch(`http://localhost:3001/search?q=${encodeURIComponent(query)}`, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const data = await response.json();
+  return data.results;
+}
+
 function SearchBar({ onCityChange }) {
   const [query, setQuery] = useState('');
-  const [suggestions, setSuggestions] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const { results, loading, error, search, cancel } = useSearch(searchCities, 300);
+  const suggestions = results ?? [];
 
-  // PROBLEM: No debouncing, causes race conditions
-  const handleSearch = async (value) => {
+  const handleSearch = (value) => {
     setQuery(value);
-
-    if (!value) {
-      setSuggestions([]);
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      // PROBLEM: No cancellation of previous requests
-      const response = await fetch(`http://localhost:3001/search?q=${value}`);
-      const data = await response.json();
-
-      // PROBLEM: Results might arrive out of order
-      setSuggestions(data.results);
-    } catch (error) {
-      console.error('Search failed:', error);
-      setSuggestions([]);
-    } finally {
-      setLoading(false);
-    }
+    search(value);
   };
 
   const handleSelectCity = (city) => {
     setQuery(city);
-    setSuggestions([]);
+    cancel();
     onCityChange(city);
   };
 
@@ -42,6 +30,7 @@ function SearchBar({ onCityChange }) {
       <input
         type="text"
         className="search-input"
+        aria-label="Search for a city"
         placeholder="Search for a city..."
         value={query}
         onChange={(e) => handleSearch(e.target.value)}
@@ -59,6 +48,8 @@ function SearchBar({ onCityChange }) {
         </div>
       )}
 
+      {error && <p role="alert">City search failed. {error}</p>}
+
       {suggestions.length > 0 && (
         <div style={{
           position: 'absolute',
@@ -73,10 +64,16 @@ function SearchBar({ onCityChange }) {
           zIndex: 1000
         }}>
           {suggestions.map((city, index) => (
-            <div
-              key={index}
+            <button
+              type="button"
+              key={city}
               onClick={() => handleSelectCity(city)}
               style={{
+                display: 'block',
+                width: '100%',
+                textAlign: 'left',
+                border: 0,
+                background: 'white',
                 padding: '10px 15px',
                 cursor: 'pointer',
                 borderBottom: index < suggestions.length - 1 ? '1px solid #eee' : 'none',
@@ -86,7 +83,7 @@ function SearchBar({ onCityChange }) {
               onMouseLeave={(e) => e.target.style.background = 'white'}
             >
               {city}
-            </div>
+            </button>
           ))}
         </div>
       )}

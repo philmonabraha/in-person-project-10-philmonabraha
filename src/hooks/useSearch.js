@@ -1,42 +1,44 @@
-import { useState, useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-/**
- * TODO: Implement useSearch hook
- *
- * Requirements:
- * 1. Debounce search input to reduce API calls
- * 2. Cancel in-flight requests when new search starts
- * 3. Prevent race conditions with AbortController
- * 4. Provide loading, error, and results states
- *
- * @param {Function} searchFn - The search function to call
- * @param {number} delay - Debounce delay in milliseconds
- * @returns {object} - { results, loading, error, search, cancel }
- */
 export function useSearch(searchFn, delay = 500) {
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const timer = useRef(null);
+  const request = useRef(null);
 
-  // TODO: Add refs for abort controller and timeout
+  const stop = useCallback(() => {
+    clearTimeout(timer.current);
+    request.current?.abort();
+  }, []);
 
-  const search = useCallback(async (query) => {
-    // TODO: Implement debounced search with cancellation
-    // For now, just call the search function directly
-    setLoading(true);
-    try {
-      const data = await searchFn(query);
-      setResults(data);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [searchFn]);
+  useEffect(() => stop, [stop]);
 
   const cancel = useCallback(() => {
-    // TODO: Implement cancellation
-  }, []);
+    stop();
+    setLoading(false);
+    setResults(null);
+    setError(null);
+  }, [stop]);
+
+  const search = useCallback(query => {
+    cancel();
+    if (!query.trim()) return;
+
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    timer.current = setTimeout(async () => {
+      try {
+        const data = await searchFn(query.trim(), controller.signal);
+        if (!controller.signal.aborted) setResults(data);
+      } catch (error) {
+        if (!controller.signal.aborted) setError(error.message);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, delay);
+  }, [cancel, delay, searchFn]);
 
   return { results, loading, error, search, cancel };
 }

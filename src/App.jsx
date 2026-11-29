@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import WeatherCard from './components/WeatherCard';
 import ForecastCard from './components/ForecastCard';
 import NewsCard from './components/NewsCard';
@@ -6,102 +6,37 @@ import AlertsCard from './components/AlertsCard';
 import SearchBar from './components/SearchBar';
 import StatusBar from './components/StatusBar';
 
-// PROBLEM: This basic fetch has no retry, no caching, no error handling
-async function basicFetch(url) {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error('Network response was not ok');
-  }
-  return response.json();
-}
+import { fetchDashboardData } from './services/dashboardService';
+import { usePolling } from './hooks/usePolling';
+
+const allLoading = { weather: true, forecast: true, news: true, alerts: true };
 
 function App() {
   const [city, setCity] = useState('San Francisco');
-  const [dashboardData, setDashboardData] = useState({
-    weather: null,
-    forecast: null,
-    news: null,
-    alerts: null
-  });
-  const [loading, setLoading] = useState({
-    weather: false,
-    forecast: false,
-    news: false,
-    alerts: false
-  });
-  const [errors, setErrors] = useState({
-    weather: null,
-    forecast: null,
-    news: null,
-    alerts: null
-  });
+  const [dashboardData, setDashboardData] = useState({});
+  const [loading, setLoading] = useState(allLoading);
+  const [errors, setErrors] = useState({});
+  const latestLoad = useRef(0);
 
-  // PROBLEM: No error handling, no retry, no caching
-  const fetchWeatherData = async (cityName) => {
-    setLoading(prev => ({ ...prev, weather: true }));
-    setErrors(prev => ({ ...prev, weather: null }));
+  const fetchAllData = useCallback(async (cityName) => {
+    const load = ++latestLoad.current;
+    setLoading(allLoading);
+    setErrors({});
 
-    try {
-      const data = await basicFetch(`http://localhost:3001/weather?city=${cityName}`);
-      setDashboardData(prev => ({ ...prev, weather: data }));
-    } catch (error) {
-      setErrors(prev => ({ ...prev, weather: error.message }));
-      console.error('Weather fetch failed:', error);
-    } finally {
-      setLoading(prev => ({ ...prev, weather: false }));
-    }
-  };
+    const { data, errors } = await fetchDashboardData(cityName);
+    if (load !== latestLoad.current) return;
 
-  // PROBLEM: All requests are sequential, not parallel
-  const fetchAllData = async (cityName) => {
-    // Fetch weather
-    await fetchWeatherData(cityName);
-
-    // Fetch forecast
-    setLoading(prev => ({ ...prev, forecast: true }));
-    try {
-      const data = await basicFetch(`http://localhost:3001/forecast?city=${cityName}`);
-      setDashboardData(prev => ({ ...prev, forecast: data }));
-    } catch (error) {
-      setErrors(prev => ({ ...prev, forecast: error.message }));
-    } finally {
-      setLoading(prev => ({ ...prev, forecast: false }));
-    }
-
-    // Fetch news
-    setLoading(prev => ({ ...prev, news: true }));
-    try {
-      const data = await basicFetch(`http://localhost:3001/news?city=${cityName}`);
-      setDashboardData(prev => ({ ...prev, news: data }));
-    } catch (error) {
-      setErrors(prev => ({ ...prev, news: error.message }));
-    } finally {
-      setLoading(prev => ({ ...prev, news: false }));
-    }
-
-    // Fetch alerts
-    setLoading(prev => ({ ...prev, alerts: true }));
-    try {
-      const data = await basicFetch(`http://localhost:3001/alerts?city=${cityName}`);
-      setDashboardData(prev => ({ ...prev, alerts: data }));
-    } catch (error) {
-      setErrors(prev => ({ ...prev, alerts: error.message }));
-    } finally {
-      setLoading(prev => ({ ...prev, alerts: false }));
-    }
-  };
+    setDashboardData(data);
+    setErrors(errors);
+    setLoading({});
+  }, []);
 
   useEffect(() => {
     fetchAllData(city);
-  }, [city]);
+    return () => { latestLoad.current++; };
+  }, [city, fetchAllData]);
 
-  const handleRefresh = () => {
-    fetchAllData(city);
-  };
-
-  const handleCityChange = (newCity) => {
-    setCity(newCity);
-  };
+  const { refresh } = usePolling(() => fetchAllData(city), 30000);
 
   const isAnyLoading = Object.values(loading).some(l => l);
 
@@ -119,10 +54,10 @@ function App() {
       />
 
       <div className="search-section">
-        <SearchBar onCityChange={handleCityChange} />
+        <SearchBar onCityChange={setCity} />
         <button
           className="btn"
-          onClick={handleRefresh}
+          onClick={refresh}
           disabled={isAnyLoading}
         >
           {isAnyLoading ? 'Refreshing...' : 'Refresh All'}
@@ -152,18 +87,6 @@ function App() {
         />
       </div>
 
-      {/* TODO: Add these features */}
-      <div className="card" style={{ marginTop: '20px' }}>
-        <h2>Problems to Fix:</h2>
-        <ul style={{ paddingLeft: '20px', color: '#666' }}>
-          <li>❌ No retry when requests fail (30% failure rate!)</li>
-          <li>❌ No caching (duplicate requests waste bandwidth)</li>
-          <li>❌ Sequential loading (should load in parallel)</li>
-          <li>❌ Race conditions in search (type fast and see wrong results)</li>
-          <li>❌ No request timeouts (can hang forever)</li>
-          <li>❌ No polling for updates</li>
-        </ul>
-      </div>
     </div>
   );
 }
